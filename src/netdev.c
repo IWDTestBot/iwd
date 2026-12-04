@@ -4343,9 +4343,21 @@ int netdev_disconnect(struct netdev *netdev,
 							netdev->work.id))
 			send_disconnect = false;
 
-		if (netdev->handshake && !netdev->associated) {
-			memcpy(aa, netdev->handshake->aa, 6);
-			deauth = true;
+		/*
+		 * Only use CMD_DEAUTHENTICATE when IWD drove authentication
+		 * directly via CMD_AUTHENTICATE (SoftMAC auth_proto). For
+		 * CMD_CONNECT, CMD_DISCONNECT is required so cfg80211 cleans
+		 * up its pending SME connection state.
+		 */
+		if (netdev->handshake && netdev->ap && !netdev->associated) {
+			struct netdev_handshake_state *nhs =
+				l_container_of(netdev->handshake,
+					struct netdev_handshake_state, super);
+
+			if (nhs->type == CONNECTION_TYPE_SOFTMAC) {
+				memcpy(aa, netdev->handshake->aa, 6);
+				deauth = true;
+			}
 		}
 
 		netdev_connect_failed(netdev, NETDEV_RESULT_ABORTED,
