@@ -141,6 +141,7 @@ struct netdev {
 	struct l_timeout *neighbor_report_timeout;
 	struct l_timeout *sa_query_timeout;
 	struct l_timeout *sa_query_delay;
+	uint32_t sa_query_cmd_id;
 	struct l_timeout *group_handshake_timeout;
 	uint16_t sa_query_id;
 	int8_t rssi_levels[16];
@@ -831,6 +832,20 @@ static void netdev_preauth_destroy(void *data)
 	l_free(state);
 }
 
+static void netdev_sa_query_reset(struct netdev *netdev)
+{
+	if (netdev->sa_query_cmd_id) {
+		l_genl_family_cancel(nl80211, netdev->sa_query_cmd_id);
+		netdev->sa_query_cmd_id = 0;
+	}
+
+	l_timeout_remove(netdev->sa_query_timeout);
+	netdev->sa_query_timeout = NULL;
+
+	l_timeout_remove(netdev->sa_query_delay);
+	netdev->sa_query_delay = NULL;
+}
+
 static void netdev_connect_free(struct netdev *netdev)
 {
 	if (netdev->work.id)
@@ -870,15 +885,7 @@ static void netdev_connect_free(struct netdev *netdev)
 		l_timeout_remove(netdev->neighbor_report_timeout);
 	}
 
-	if (netdev->sa_query_timeout) {
-		l_timeout_remove(netdev->sa_query_timeout);
-		netdev->sa_query_timeout = NULL;
-	}
-
-	if (netdev->sa_query_delay) {
-		l_timeout_remove(netdev->sa_query_delay);
-		netdev->sa_query_delay = NULL;
-	}
+	netdev_sa_query_reset(netdev);
 
 	if (netdev->group_handshake_timeout) {
 		l_timeout_remove(netdev->group_handshake_timeout);
@@ -1434,6 +1441,10 @@ static void netdev_connect_ok(struct netdev *netdev)
 					IF_LINK_MODE_DORMANT, IF_OPER_UP,
 					netdev_operstate_cb,
 					L_UINT_TO_PTR(netdev->index), NULL);
+
+	if (!netdev->operational && netdev->sa_query_delay)
+		l_timeout_modify_ms(netdev->sa_query_delay,
+					1 + l_getrandom_uint32() % 5);
 
 	netdev->operational = true;
 
@@ -4400,6 +4411,7 @@ int netdev_reassociate(struct netdev *netdev, const struct scan_bss *target_bss,
 	if (netdev_handshake_state_setup_connection_type(hs) < 0)
 		return -ENOTSUP;
 
+	netdev_sa_query_reset(netdev);
 	netdev->associated = false;
 	netdev->operational = false;
 	netdev->connected = false;
@@ -4619,6 +4631,7 @@ int netdev_ft_reassociate(struct netdev *netdev,
 	 * At this point there is no going back with FT so reset all the flags
 	 * needed to associate with a new BSS.
 	 */
+	netdev_sa_query_reset(netdev);
 	netdev->frequency = target_bss->frequency;
 	netdev->handshake->active_tk_index = 0;
 	netdev->associated = false;
@@ -4967,6 +4980,8 @@ static void netdev_sa_query_req_cb(struct l_genl_msg *msg, void *user_data)
 	int err = l_genl_msg_get_error(msg);
 	const char *ext_error;
 
+	netdev->sa_query_cmd_id = 0;
+
 	if (err >= 0)
 		return;
 
@@ -4982,6 +4997,10 @@ static bool netdev_send_sa_query_request(struct netdev *netdev)
 {
 	uint8_t req[10];
 	uint8_t *ptr = req;
+
+	if (!netdev->operational || netdev->sa_query_cmd_id ||
+					netdev->sa_query_timeout)
+		return false;
 
 	ptr[0] = 0x08; /* Category: SA Query */
 	ptr[1] = 0x00; /* SA Query Action: Request */
@@ -5001,9 +5020,12 @@ static bool netdev_send_sa_query_request(struct netdev *netdev)
 		ptr += 6;
 	}
 
-	if (!netdev_send_action_frame(netdev, netdev->handshake->aa, req,
-			ptr - req, netdev->frequency,
-			netdev_sa_query_req_cb, netdev)) {
+	netdev->sa_query_cmd_id =
+		netdev_send_action_frame(netdev, netdev->handshake->aa,
+					 req, ptr - req, netdev->frequency,
+					 netdev_sa_query_req_cb, netdev);
+
+	if (!netdev->sa_query_cmd_id) {
 		l_error("error sending SA Query action frame");
 		return false;
 	}
@@ -5174,6 +5196,17 @@ keep_alive:
 	netdev->sa_query_timeout = NULL;
 }
 
+static void netdev_send_sa_query_delay(struct l_timeout *timeout,
+					void *user_data)
+{
+	struct netdev *netdev = user_data;
+
+	netdev_send_sa_query_request(netdev);
+
+	l_timeout_remove(netdev->sa_query_delay);
+	netdev->sa_query_delay = NULL;
+}
+
 static void netdev_unprot_disconnect_event(struct l_genl_msg *msg,
 		struct netdev *netdev)
 {
@@ -5188,7 +5221,7 @@ static void netdev_unprot_disconnect_event(struct l_genl_msg *msg,
 		return;
 
 	/* ignore excessive disassociate requests */
-	if (netdev->sa_query_timeout) {
+	if (netdev->sa_query_timeout || netdev->sa_query_delay) {
 		l_debug("SA Query already in progress, ignoring");
 		return;
 	}
@@ -5227,7 +5260,12 @@ static void netdev_unprot_disconnect_event(struct l_genl_msg *msg,
 		return;
 	}
 
-	netdev_send_sa_query_request(netdev);
+	if (netdev->operational)
+		netdev_send_sa_query_request(netdev);
+	else
+		netdev->sa_query_delay =
+			l_timeout_create_ms(0, netdev_send_sa_query_delay,
+						netdev, NULL);
 }
 
 static void netdev_station_event(struct l_genl_msg *msg,
@@ -5367,8 +5405,6 @@ static void netdev_roam_event(struct l_genl_msg *msg, struct netdev *netdev)
 
 	l_debug("");
 
-	netdev->operational = false;
-
 	if (L_WARN_ON(!l_genl_attr_init(&attr, msg)))
 		return;
 
@@ -5388,11 +5424,14 @@ static void netdev_roam_event(struct l_genl_msg *msg, struct netdev *netdev)
 		return;
 	}
 
+	netdev_sa_query_reset(netdev);
+
 	/* Handshake completed in firmware, just get the roamed BSS */
 	if (is_offload(netdev->handshake))
 		goto get_fw_scan;
 
 	/* Reset handshake state */
+	netdev->operational = false;
 	nhs->complete = false;
 	nhs->ptk_installed = false;
 	nhs->gtk_installed = true;
@@ -5410,17 +5449,6 @@ get_fw_scan:
 	if (netdev->event_filter)
 		netdev->event_filter(netdev, NETDEV_EVENT_ROAMING,
 					NULL, netdev->user_data);
-}
-
-static void netdev_send_sa_query_delay(struct l_timeout *timeout,
-					void *user_data)
-{
-	struct netdev *netdev = user_data;
-
-	netdev_send_sa_query_request(netdev);
-
-	l_timeout_remove(netdev->sa_query_delay);
-	netdev->sa_query_delay = NULL;
 }
 
 static void netdev_channel_switch_event(struct l_genl_msg *msg,
@@ -5456,11 +5484,17 @@ static void netdev_channel_switch_event(struct l_genl_msg *msg,
 	 * zero and 5000us, and then initiate the SA query procedure"
 	 */
 	if (netdev->handshake->supplicant_ocvc &&
-					netdev->handshake->authenticator_ocvc)
-		netdev->sa_query_delay = l_timeout_create_ms(
-						l_getrandom_uint32() % 5,
-						netdev_send_sa_query_delay,
-						netdev, NULL);
+					netdev->handshake->authenticator_ocvc) {
+		uint32_t delay = netdev->operational ?
+					1 + l_getrandom_uint32() % 5 : 0;
+
+		netdev_sa_query_reset(netdev);
+
+		/* A 0ms timeout is disarmed. */
+		netdev->sa_query_delay =
+			l_timeout_create_ms(delay, netdev_send_sa_query_delay,
+					    netdev, NULL);
+	}
 
 	if (!netdev->event_filter)
 		return;
