@@ -1861,6 +1861,15 @@ int ie_parse_fast_bss_transition(struct ie_tlv_iter *iter, uint32_t mic_len,
 		subelem_id = *data++;
 		subelem_len = *data++;
 
+		/*
+		 * The subelement must fit in what is left of the IE.  Without
+		 * this check a declared length larger than the remaining bytes
+		 * makes the copies below read past the end of the frame, and
+		 * makes the len subtraction wrap so the loop keeps walking.
+		 */
+		if (subelem_len > len - 2)
+			return -EINVAL;
+
 		switch (subelem_id) {
 		case 1:
 			if (subelem_len != 6)
