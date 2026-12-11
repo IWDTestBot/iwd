@@ -1451,6 +1451,7 @@ static void netdev_connect_ok(struct netdev *netdev)
 					netdev->user_data);
 		netdev->connect_cb = NULL;
 		netdev->in_ft = false;
+		netdev->in_reassoc = false;
 	} else
 		l_warn("Connection event without a connect callback!");
 
