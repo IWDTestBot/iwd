@@ -3189,6 +3189,19 @@ static void netdev_authenticate_event(struct l_genl_msg *msg,
 					MMPDU_STATUS_CODE_UNSPECIFIED);
 			return;
 		}
+
+		/*
+		 * The AP rejected our SAE Confirm: the password is most likely
+		 * wrong.  Fail as a wrong PSK fails the 4-Way handshake, so
+		 * that the passphrase is asked for again instead of the saved
+		 * one being retried.
+		 */
+		if (ret == -ENOKEY) {
+			netdev_connect_failed(netdev,
+					NETDEV_RESULT_HANDSHAKE_FAILED,
+					MMPDU_REASON_CODE_UNSPECIFIED);
+			return;
+		}
 	}
 
 auth_error:
