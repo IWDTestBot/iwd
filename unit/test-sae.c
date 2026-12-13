@@ -456,10 +456,13 @@ static void test_bad_confirm(const void *arg)
 	td1->tx_packet[10] = ~td1->tx_packet[10];
 	frame_len = setup_auth_frame(frame, spa, 2, 0, td1->tx_packet + 4,
 					td1->tx_packet_len - 4);
-	ap2->rx_authenticate(ap2, (uint8_t *)frame, frame_len);
+
+	/* a station takes a Confirm that does not verify as a wrong key */
+	assert(ap2->rx_authenticate(ap2, (uint8_t *)frame, frame_len) ==
+					-ENOKEY);
 
 	assert(td1->tx_assoc_called);
-	assert(td2->status != 0);
+	assert(!td2->tx_assoc_called);
 
 	handshake_state_unref(hs1);
 	handshake_state_unref(hs2);
@@ -467,9 +470,43 @@ static void test_bad_confirm(const void *arg)
 	ap1->free(ap1);
 	ap2->free(ap2);
 
-	/* sm2 gets freed by sae since it failed */
 	l_free(td1);
 	l_free(td2);
+}
+
+static void test_confirm_rejected(const void *arg)
+{
+	static const uint16_t statuses[] = {
+		MMPDU_STATUS_CODE_CHALLENGE_FAILURE,
+		MMPDU_STATUS_CODE_UNSPECIFIED,
+	};
+	struct authenticate_frame *frame = alloca(
+					sizeof(struct authenticate_frame) +
+					sizeof(aa_commit));
+	unsigned int i;
+
+	for (i = 0; i < L_ARRAY_SIZE(statuses); i++) {
+		struct test_data *td = l_new(struct test_data, 1);
+		struct auth_proto *ap = test_initialize(td);
+		size_t len;
+
+		len = setup_auth_frame(frame, aa, 1, 0, aa_commit,
+					sizeof(aa_commit));
+
+		assert(auth_proto_rx_authenticate(ap, (uint8_t *)frame,
+							len) == 0);
+		assert(td->confirm_success);
+
+		/* the AP rejects our Confirm: most likely a wrong password */
+		len = setup_auth_frame(frame, aa, 2, statuses[i], NULL, 0);
+
+		assert(auth_proto_rx_authenticate(ap, (uint8_t *)frame,
+							len) == -ENOKEY);
+		assert(!td->tx_assoc_called);
+
+		test_destruct(td);
+		auth_proto_free(ap);
+	}
 }
 
 static void test_confirm_after_accept(const void *arg)
@@ -892,6 +929,7 @@ int main(int argc, char *argv[])
 	add_test("SAE malformed confirm", test_malformed_confirm);
 	add_test("SAE bad group", test_bad_group);
 	add_test("SAE bad confirm", test_bad_confirm);
+	add_test("SAE confirm rejected", test_confirm_rejected);
 	add_test("SAE confirm after accept", test_confirm_after_accept);
 	add_test("SAE end-to-end", test_end_to_end);
 	add_test("SAE pt-pwe", test_pt_pwe);
