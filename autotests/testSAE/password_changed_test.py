@@ -56,6 +56,12 @@ class Test(unittest.TestCase):
         # The AP rejects our Confirm
         self.validate_ask_again()
 
+    def test_ask_again_after_unverified_confirm(self):
+        # The AP sends its Confirm without waiting for ours, which then
+        # does not verify
+        self.hostapd.set_value('sae_confirm_immediate', '1')
+        self.validate_ask_again()
+
     def setUp(self):
         self.hostapd.default()
 
