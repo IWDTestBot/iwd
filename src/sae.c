@@ -1236,8 +1236,14 @@ static int sae_verify_confirmed(struct sae_sm *sm, uint16_t trans,
 				l_ecc_curve_get_scalar_bytes(sm->curve));
 		size_t hash_len = l_checksum_digest_length(hash);
 
-		/* Most likely the password is wrong */
-		if (status == MMPDU_STATUS_CODE_UNSPECIFIED && len == 0)
+		/*
+		 * Most likely the password is wrong.  hostapd rejects a
+		 * Confirm that does not verify with Challenge Failure, or
+		 * with Unspecified Failure when it tracks passwords per
+		 * station (sae_track_password).
+		 */
+		if ((status == MMPDU_STATUS_CODE_UNSPECIFIED && len == 0) ||
+				status == MMPDU_STATUS_CODE_CHALLENGE_FAILURE)
 			return -ENOKEY;
 
 		if (status != MMPDU_STATUS_CODE_SUCCESS)
