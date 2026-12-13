@@ -878,6 +878,17 @@ static int sae_process_confirm(struct sae_sm *sm, const uint8_t *from,
 	 */
 	if (!sae_verify_confirm(sm, ptr)) {
 		l_error("SAE: Confirm could not be verified");
+
+		/*
+		 * As a station, the AP's Confirm does not verify when the AP
+		 * derived another key: most likely our password is wrong.
+		 * The AP's rejection of our own Confirm may never reach us,
+		 * because the kernel considers the authentication done once
+		 * both Confirms have been exchanged.
+		 */
+		if (!sm->handshake->authenticator)
+			return -ENOKEY;
+
 		return sae_reject(sm, SAE_STATE_CONFIRMED,
 					MMPDU_STATUS_CODE_UNSPECIFIED);
 	}
