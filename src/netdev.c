@@ -3180,6 +3180,26 @@ static void netdev_authenticate_event(struct l_genl_msg *msg,
 			status_code = (uint16_t)ret;
 
 		/*
+		 * The password is most likely wrong: the AP rejected our SAE
+		 * Confirm, or its own Confirm did not verify.  Fail as a wrong
+		 * PSK fails the 4-Way handshake, so that the passphrase is
+		 * asked for again instead of the saved one being retried.
+		 * After the AP's Confirm (status 0) the kernel considers the
+		 * authentication done: deauthenticate to drop that state.
+		 */
+		if (ret == -ENOKEY) {
+			if (retry)
+				netdev_deauth_and_fail_connection(netdev,
+						NETDEV_RESULT_HANDSHAKE_FAILED,
+						MMPDU_REASON_CODE_UNSPECIFIED);
+			else
+				netdev_connect_failed(netdev,
+						NETDEV_RESULT_HANDSHAKE_FAILED,
+						MMPDU_REASON_CODE_UNSPECIFIED);
+			return;
+		}
+
+		/*
 		 * We have encountered a fatal error, if the kernel wants
 		 * to keep retrying, tell it to stop
 		 */

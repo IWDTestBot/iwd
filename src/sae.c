@@ -878,6 +878,17 @@ static int sae_process_confirm(struct sae_sm *sm, const uint8_t *from,
 	 */
 	if (!sae_verify_confirm(sm, ptr)) {
 		l_error("SAE: Confirm could not be verified");
+
+		/*
+		 * As a station, the AP's Confirm does not verify when the AP
+		 * derived another key: most likely our password is wrong.
+		 * The AP's rejection of our own Confirm may never reach us,
+		 * because the kernel considers the authentication done once
+		 * both Confirms have been exchanged.
+		 */
+		if (!sm->handshake->authenticator)
+			return -ENOKEY;
+
 		return sae_reject(sm, SAE_STATE_CONFIRMED,
 					MMPDU_STATUS_CODE_UNSPECIFIED);
 	}
@@ -1236,8 +1247,14 @@ static int sae_verify_confirmed(struct sae_sm *sm, uint16_t trans,
 				l_ecc_curve_get_scalar_bytes(sm->curve));
 		size_t hash_len = l_checksum_digest_length(hash);
 
-		/* Most likely the password is wrong */
-		if (status == MMPDU_STATUS_CODE_UNSPECIFIED && len == 0)
+		/*
+		 * Most likely the password is wrong.  hostapd rejects a
+		 * Confirm that does not verify with Challenge Failure, or
+		 * with Unspecified Failure when it tracks passwords per
+		 * station (sae_track_password).
+		 */
+		if ((status == MMPDU_STATUS_CODE_UNSPECIFIED && len == 0) ||
+				status == MMPDU_STATUS_CODE_CHALLENGE_FAILURE)
 			return -ENOKEY;
 
 		if (status != MMPDU_STATUS_CODE_SUCCESS)
