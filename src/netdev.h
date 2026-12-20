@@ -44,6 +44,7 @@ enum netdev_result {
 	NETDEV_RESULT_KEY_SETTING_FAILED,
 	NETDEV_RESULT_ABORTED,
 	NETDEV_RESULT_DISCONNECTED,
+	NETDEV_RESULT_CONNECT_CMD_FAILED,
 };
 
 enum netdev_event {
@@ -95,6 +96,7 @@ typedef void (*netdev_command_cb_t)(struct netdev *netdev, int result,
  * NETDEV_RESULT_KEY_SETTING_FAILED - unused
  * NETDEV_RESULT_ABORTED - unused.
  * NETDEV_RESULT_DISCONNECTED - MMPDU_REASON_CODE
+ * NETDEV_RESULT_CONNECT_CMD_FAILED - unused
  */
 typedef void (*netdev_connect_cb_t)(struct netdev *netdev,
 					enum netdev_result result,

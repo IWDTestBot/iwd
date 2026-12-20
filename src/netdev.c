@@ -2682,10 +2682,11 @@ static struct l_genl_msg *netdev_build_cmd_connect(struct netdev *netdev,
 static void netdev_cmd_connect_cb(struct l_genl_msg *msg, void *user_data)
 {
 	struct netdev *netdev = user_data;
+	int err = l_genl_msg_get_error(msg);
 
 	netdev->connect_cmd_id = 0;
 
-	if (l_genl_msg_get_error(msg) >= 0) {
+	if (err >= 0) {
 		/*
 		 * connected should be false if the connect event hasn't come
 		 * in yet.  i.e. the CMD_CONNECT ack arrived first (typical).
@@ -2697,8 +2698,10 @@ static void netdev_cmd_connect_cb(struct l_genl_msg *msg, void *user_data)
 		return;
 	}
 
-	netdev_connect_failed(netdev, NETDEV_RESULT_ASSOCIATION_FAILED,
-				MMPDU_STATUS_CODE_UNSPECIFIED);
+	/* Rejected by the kernel or driver, not by the AP */
+	l_error("Error sending CMD_CONNECT: %s (%d)", strerror(-err), err);
+
+	netdev_connect_failed(netdev, NETDEV_RESULT_CONNECT_CMD_FAILED, 0);
 }
 
 static bool netdev_retry_owe(struct netdev *netdev)
