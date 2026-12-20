@@ -3694,7 +3694,13 @@ static void station_connect_cb(struct netdev *netdev, enum netdev_result result,
 
 		iwd_notice(IWD_NOTICE_DISCONNECT_INFO, "reason: %u", reason);
 
-		/* Disconnected while connecting */
+		/* fall through */
+	case NETDEV_RESULT_CONNECT_CMD_FAILED:
+		/*
+		 * Disconnected while connecting, or the kernel rejected
+		 * CMD_CONNECT before the BSS was contacted. Only skip the BSS
+		 * for this attempt, a local error says nothing about the BSS.
+		 */
 		network_blacklist_add(station->connected_network,
 						station->connected_bss);
 		if (station_try_next_bss(station))
